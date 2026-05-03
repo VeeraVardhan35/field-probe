@@ -112,14 +112,14 @@ pip install -r requirements.txt
 Start command:
 
 ```bash
-gunicorn app:app
+gunicorn app:app --bind 0.0.0.0:$PORT
 ```
 
 Set environment variables:
 
 ```text
 DATABASE_URL=postgresql://...
-CORS_ORIGINS=https://your-frontend-domain.example
+CORS_ORIGINS=https://field-probe.vercel.app
 ```
 
 ### Vercel or Netlify Frontend
@@ -134,8 +134,10 @@ npm run build
 Publish `frontend/dist` and set:
 
 ```text
-VITE_API_URL=https://your-render-backend.example
+VITE_API_URL=https://field-probe.onrender.com
 ```
+
+For Vercel, set `VITE_API_URL` manually in Project Settings > Environment Variables, then redeploy.
 
 ## Notes
 

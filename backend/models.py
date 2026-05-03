@@ -43,4 +43,12 @@ CREATE TABLE IF NOT EXISTS drip_lines (
 
 CREATE INDEX IF NOT EXISTS idx_drip_lines_geom ON drip_lines USING GIST (geom);
 CREATE INDEX IF NOT EXISTS idx_drip_lines_layout_id ON drip_lines (layout_id);
+
+CREATE TABLE IF NOT EXISTS selected_cell_state (
+    id INT PRIMARY KEY DEFAULT 1,
+    layout_id INT REFERENCES layouts(id) ON DELETE CASCADE,
+    cell_id INT NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT selected_cell_state_singleton CHECK (id = 1)
+);
 """

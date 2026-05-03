@@ -134,12 +134,12 @@ def generate_grid_cells(polygon, cell_size_m):
             if clipped.is_empty:
                 continue
             geographic_cell = transform(to_degrees, clipped)
-            centroid = geographic_cell.centroid
+            target_point = geographic_cell.representative_point()
             cells.append(
                 {
                     "id": cell_index,
                     "polygon": geographic_cell,
-                    "centroid": [centroid.y, centroid.x],
+                    "centroid": [target_point.y, target_point.x],
                 }
             )
             cell_index += 1

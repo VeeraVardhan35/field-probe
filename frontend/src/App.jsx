@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as turf from '@turf/turf';
 import { Bell, Home, LineChart, Map, Menu, Network, Settings, SlidersHorizontal, X } from 'lucide-react';
 import MapPanel from './components/MapPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import { API_BASE } from './hooks/useApi.js';
+
+const SELECTED_LAYOUT_STORAGE_KEY = 'field-probe-selected-layout-id';
 
 async function fetchJson(path) {
   const response = await fetch(`${API_BASE}${path}`);
@@ -14,23 +16,40 @@ async function fetchJson(path) {
   return data;
 }
 
+function mergeReadingIntoGrid(prevGrid, cellId, reading) {
+  if (!prevGrid?.cells?.length) return prevGrid;
+  return {
+    ...prevGrid,
+    cells: prevGrid.cells.map((c) =>
+      Number(c.id) === Number(cellId) ? { ...c, moisture: reading.moisture, reading } : c,
+    ),
+  };
+}
+
 export default function App() {
   const [layouts, setLayouts] = useState([]);
   const [selectedLayoutId, setSelectedLayoutId] = useState(null);
   const [grid, setGrid] = useState(null);
   const [dripLines, setDripLines] = useState(null);
   const [latestReadings, setLatestReadings] = useState([]);
+  const [allReadings, setAllReadings] = useState([]);
+  const [selectedCellId, setSelectedCellId] = useState(null);
+  const [targetCell, setTargetCell] = useState(null);
   const [recommendations, setRecommendations] = useState(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [error, setError] = useState('');
   const [loadingLayouts, setLoadingLayouts] = useState(true);
   const [loadingLayoutData, setLoadingLayoutData] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const selectedLayoutIdRef = useRef(null);
+  useEffect(() => {
+    selectedLayoutIdRef.current = selectedLayoutId;
+  }, [selectedLayoutId]);
 
-  const selectedLayout = useMemo(
-    () => layouts.find((layout) => layout.id === Number(selectedLayoutId)) || null,
-    [layouts, selectedLayoutId],
-  );
+  const selectedLayout = useMemo(() => {
+    if (selectedLayoutId == null) return null;
+    return layouts.find((layout) => Number(layout.id) === Number(selectedLayoutId)) || null;
+  }, [layouts, selectedLayoutId]);
 
   const loadLayouts = useCallback(async () => {
     setLoadingLayouts(true);
@@ -38,14 +57,23 @@ export default function App() {
       const response = await fetch(`${API_BASE}/api/layouts`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Unable to load layouts');
-      setLayouts(data);
-      if (!selectedLayoutId && data.length > 0) {
-        setSelectedLayoutId(data[0].id);
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid layouts response from server');
       }
+      setLayouts(data);
+      setSelectedLayoutId((current) => {
+        if (current != null) return current;
+        const raw = sessionStorage.getItem(SELECTED_LAYOUT_STORAGE_KEY);
+        const savedId = raw != null && raw !== '' ? Number(raw) : NaN;
+        if (Number.isFinite(savedId) && data.some((l) => Number(l.id) === savedId)) {
+          return savedId;
+        }
+        return data.length > 0 ? data[0].id : null;
+      });
     } finally {
       setLoadingLayouts(false);
     }
-  }, [selectedLayoutId]);
+  }, []);
 
   const loadLayoutData = useCallback(async (layoutId, options = {}) => {
     if (!layoutId) return;
@@ -53,21 +81,44 @@ export default function App() {
     if (showLoading) {
       setLoadingLayoutData(true);
     }
-    const requests = [
-      fetchJson(`/api/layouts/${layoutId}/drip_lines`).then(setDripLines),
-      fetchJson(`/api/layouts/${layoutId}/grid`).then(setGrid),
-      fetchJson(`/api/layouts/${layoutId}/latest_readings`).then(setLatestReadings),
-      fetchJson(`/api/layouts/${layoutId}/recommendations`).then(setRecommendations),
-    ];
-    const results = await Promise.allSettled(requests);
-    const failed = results.find((result) => result.status === 'rejected');
-    if (showLoading) {
-      setLoadingLayoutData(false);
-    }
-    if (failed) {
-      throw failed.reason;
+    try {
+      const requests = [
+        fetchJson(`/api/layouts/${layoutId}/drip_lines`).then(setDripLines),
+        fetchJson(`/api/layouts/${layoutId}/grid`).then(setGrid),
+        fetchJson(`/api/layouts/${layoutId}/latest_readings`).then(setLatestReadings),
+        fetchJson(`/api/layouts/${layoutId}/recommendations`).then(setRecommendations),
+        fetchJson(`/api/layouts/${layoutId}/selected_cell`).then((selected) =>
+          setSelectedCellId(selected.cell_id),
+        ),
+      ];
+      const results = await Promise.allSettled(requests);
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) {
+        throw failed.reason;
+      }
+    } finally {
+      if (showLoading) {
+        setLoadingLayoutData(false);
+      }
     }
   }, []);
+
+  const loadMapReadings = useCallback(async (layoutId) => {
+    if (!layoutId) {
+      setAllReadings([]);
+      return;
+    }
+    const readings = await fetchJson(`/api/layouts/${layoutId}/map_readings?limit=120`);
+    setAllReadings(readings);
+  }, []);
+
+  const loadTargetCell = useCallback(async () => {
+    const selected = await fetchJson('/api/selected_cell');
+    setTargetCell(selected.cell_id ? selected : null);
+    if (selected.layout_id === Number(selectedLayoutId)) {
+      setSelectedCellId(selected.cell_id);
+    }
+  }, [selectedLayoutId]);
 
   const createLayout = useCallback(
     async ({ name, polygon, drip_spacing, cell_size }) => {
@@ -110,9 +161,92 @@ export default function App() {
     }
   }, [layouts, selectedLayout, selectedLayoutId]);
 
+  const selectCell = useCallback(
+    async (cellId) => {
+      if (!selectedLayoutId) return;
+      const previousCellId = selectedCellId;
+      setSelectedCellId(cellId);
+      const response = await fetch(`${API_BASE}/api/layouts/${selectedLayoutId}/selected_cell`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cell_id: cellId }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setSelectedCellId(previousCellId);
+        throw new Error(data.error || 'Unable to select cell');
+      }
+      setSelectedCellId(data.cell_id);
+      setTargetCell(data);
+      await Promise.all([
+        fetchJson(`/api/layouts/${selectedLayoutId}/latest_readings`).then(setLatestReadings),
+        fetchJson(`/api/layouts/${selectedLayoutId}/recommendations`).then(setRecommendations),
+      ]);
+    },
+    [selectedCellId, selectedLayoutId],
+  );
+
   useEffect(() => {
     loadLayouts().catch((err) => setError(err.message));
   }, [loadLayouts]);
+
+  useEffect(() => {
+    if (selectedLayoutId != null) {
+      sessionStorage.setItem(SELECTED_LAYOUT_STORAGE_KEY, String(selectedLayoutId));
+    } else {
+      sessionStorage.removeItem(SELECTED_LAYOUT_STORAGE_KEY);
+    }
+  }, [selectedLayoutId]);
+
+  useEffect(() => {
+    loadTargetCell().catch((err) => setError(err.message));
+  }, [loadTargetCell]);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') {
+      return undefined;
+    }
+    let es;
+    try {
+      es = new EventSource(`${API_BASE}/api/events`);
+    } catch {
+      return undefined;
+    }
+    es.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        // Use nullish/type checks so 0 is valid for sensor fields and cell_id
+        if (
+          data.type !== 'reading' ||
+          data.layout_id == null ||
+          data.cell_id == null ||
+          data.reading == null ||
+          typeof data.reading !== 'object'
+        ) {
+          return;
+        }
+        const lid = selectedLayoutIdRef.current;
+        if (lid == null || Number(data.layout_id) !== Number(lid)) return;
+
+        const { reading } = data;
+        const cellId = data.cell_id;
+        setGrid((g) => mergeReadingIntoGrid(g, cellId, reading));
+        setLatestReadings((prev) => {
+          const rest = prev.filter((r) => r.id !== reading.id);
+          return [reading, ...rest].slice(0, 25);
+        });
+        setAllReadings((prev) => {
+          const rest = prev.filter((r) => r.id !== reading.id);
+          return [reading, ...rest].slice(0, 120);
+        });
+      } catch {
+        /* malformed event */
+      }
+    };
+    return () => {
+      es.close();
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedLayoutId) {
@@ -121,14 +255,13 @@ export default function App() {
       setDripLines(null);
       setLatestReadings([]);
       setRecommendations(null);
+      setSelectedCellId(null);
+      setAllReadings([]);
       return undefined;
     }
     loadLayoutData(selectedLayoutId, { showLoading: true }).catch((err) => setError(err.message));
-    const interval = window.setInterval(() => {
-      loadLayoutData(selectedLayoutId).catch((err) => setError(err.message));
-    }, 5000);
-    return () => window.clearInterval(interval);
-  }, [loadLayoutData, selectedLayoutId]);
+    loadMapReadings(selectedLayoutId).catch((err) => setError(err.message));
+  }, [loadLayoutData, loadMapReadings, selectedLayoutId]);
 
   const averages = useMemo(() => {
     if (!latestReadings.length) return null;
@@ -145,7 +278,9 @@ export default function App() {
   const layoutArea = useMemo(() => {
     if (!selectedLayout?.polygon) return null;
     try {
-      return turf.area(selectedLayout.polygon);
+      let poly = selectedLayout.polygon;
+      if (typeof poly === 'string') poly = JSON.parse(poly);
+      return turf.area(poly);
     } catch {
       return null;
     }
@@ -184,7 +319,7 @@ export default function App() {
 
   return (
     <div className="app-shell h-screen overflow-hidden bg-field-bg p-3 text-field-text md:p-5">
-      <div className="dashboard-frame relative grid h-full grid-cols-1 overflow-hidden lg:grid-cols-[58px_330px_1fr]">
+      <div className="dashboard-frame relative grid h-full min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[58px_330px_1fr]">
         <button
           type="button"
           className="icon-button absolute left-4 top-4 z-[820] lg:hidden"
@@ -194,19 +329,26 @@ export default function App() {
           <Menu size={18} />
         </button>
         <NavRail />
-        <div className="hidden min-h-0 lg:block">
+        <div className="hidden h-full min-h-0 overflow-y-auto lg:block">
           <Sidebar {...sidebarProps} />
         </div>
-        <MapPanel
+        <div className="h-full min-h-[55vh] overflow-hidden lg:min-h-0">
+          <MapPanel
+          selectedLayoutId={selectedLayoutId}
           selectedLayout={selectedLayout}
           grid={grid}
           dripLines={dripLines}
+          allReadings={allReadings}
+          selectedCellId={selectedCellId}
+          targetCell={targetCell}
+          onSelectCell={(cellId) => selectCell(cellId).catch((err) => setError(err.message))}
           isDrawing={isDrawing}
           onCancelDrawing={() => setIsDrawing(false)}
           onCreateLayout={createLayout}
           onError={setError}
           loading={loadingLayouts || loadingLayoutData}
         />
+        </div>
         <div
           className={`fixed inset-0 z-[900] lg:hidden ${mobileMenuOpen ? '' : 'pointer-events-none'}`}
           aria-hidden={!mobileMenuOpen}

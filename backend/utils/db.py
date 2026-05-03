@@ -1,11 +1,13 @@
 from contextlib import contextmanager
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg2
 import psycopg2.extras
 
 from config import Config
 from models import SCHEMA_SQL
-from utils.spatial import to_geojson_text
+from utils.spatial import generate_grid_cells, geojson_to_polygon, to_geojson_text
 
 
 _schema_ready = False
@@ -43,7 +45,21 @@ def dict_cursor(conn):
 
 
 def row_to_dict(row):
-    return dict(row) if row else None
+    if not row:
+        return None
+    return {key: serialize_value(value) for key, value in dict(row).items()}
+
+
+def serialize_value(value):
+    if not isinstance(value, datetime):
+        return value
+    if value.tzinfo is None:
+        return value.isoformat()
+    try:
+        timezone = ZoneInfo(Config.APP_TIMEZONE)
+    except ZoneInfoNotFoundError:
+        timezone = ZoneInfo("UTC")
+    return value.astimezone(timezone).isoformat()
 
 
 def sensor_row_to_payload(row):
@@ -75,6 +91,12 @@ def sensor_row_to_payload(row):
 def insert_sensor_reading(payload):
     ensure_schema()
     payload = normalize_sensor_payload(payload)
+    selected_cell = get_selected_cell_target()
+    if not selected_cell:
+        raise ValueError("No target cell selected. Double-click a grid cell before sending Raspberry Pi data.")
+    payload["latitude"] = selected_cell["centroid"][0]
+    payload["longitude"] = selected_cell["centroid"][1]
+    payload["x"] = selected_cell["cell_id"]
     fields = [
         "x",
         "y",
@@ -91,10 +113,8 @@ def insert_sensor_reading(payload):
         "crop_pred_corn",
         "crop_pred_soybean",
     ]
+    # Preserve numeric 0 from the device; only missing keys become None (SQL NULL).
     values = {field: payload.get(field) for field in fields}
-    if values["latitude"] is None or values["longitude"] is None:
-        raise ValueError("latitude and longitude are required")
-
     with get_conn() as conn:
         with dict_cursor(conn) as cur:
             cur.execute(
@@ -109,11 +129,19 @@ def insert_sensor_reading(payload):
                     %(crop_pred_corn)s, %(crop_pred_soybean)s,
                     ST_SetSRID(ST_MakePoint(%(longitude)s, %(latitude)s), 4326)
                 )
-                RETURNING id, timestamp
+                RETURNING id, timestamp, x, y, heading, moisture, N, P, K, pH, uv,
+                          crop_pred_wheat, crop_pred_corn, crop_pred_soybean,
+                          latitude, longitude
                 """,
                 values,
             )
-            return row_to_dict(cur.fetchone())
+            reading = sensor_row_to_payload(cur.fetchone())
+            reading["target_cell"] = {
+                "layout_id": selected_cell["layout_id"],
+                "cell_id": selected_cell["cell_id"],
+                "centroid": selected_cell["centroid"],
+            }
+            return reading
 
 
 def normalize_sensor_payload(payload):
@@ -173,6 +201,7 @@ def insert_sensor_readings(payloads):
                     ST_SetSRID(ST_MakePoint(%s, %s), 4326)
                 )
                 """,
+                page_size=len(values),
             )
             return [row_to_dict(row) for row in cur.fetchall()]
 
@@ -266,12 +295,99 @@ def delete_layout(layout_id):
             return row_to_dict(cur.fetchone())
 
 
+def set_selected_cell(layout_id, cell_id):
+    ensure_schema()
+    target = get_layout_cell(layout_id, cell_id)
+    if not target:
+        raise ValueError("cell not found in layout")
+
+    with get_conn() as conn:
+        with dict_cursor(conn) as cur:
+            cur.execute(
+                """
+                INSERT INTO selected_cell_state (id, layout_id, cell_id, updated_at)
+                VALUES (1, %s, %s, NOW())
+                ON CONFLICT (id)
+                DO UPDATE SET layout_id = EXCLUDED.layout_id,
+                              cell_id = EXCLUDED.cell_id,
+                              updated_at = NOW()
+                RETURNING layout_id, cell_id, updated_at
+                """,
+                (layout_id, cell_id),
+            )
+            selected = row_to_dict(cur.fetchone())
+            selected["centroid"] = target["centroid"]
+            return selected
+
+
+def get_selected_cell():
+    ensure_schema()
+    with get_conn() as conn:
+        with dict_cursor(conn) as cur:
+            cur.execute(
+                """
+                SELECT layout_id, cell_id, updated_at
+                FROM selected_cell_state
+                WHERE id = 1
+                """
+            )
+            selected = row_to_dict(cur.fetchone())
+            if not selected:
+                return None
+            target = get_layout_cell(selected["layout_id"], selected["cell_id"])
+            if target:
+                selected["centroid"] = target["centroid"]
+            return selected
+
+
+def get_selected_cell_target():
+    selected = get_selected_cell()
+    if not selected or "centroid" not in selected:
+        return None
+    return selected
+
+
+def get_layout_cell(layout_id, cell_id):
+    layout = get_layout(layout_id)
+    if not layout:
+        return None
+    polygon = geojson_to_polygon(layout["polygon"])
+    cells = generate_grid_cells(polygon, layout["cell_size"])
+    for cell in cells:
+        if cell["id"] == int(cell_id):
+            return {
+                "layout_id": layout_id,
+                "cell_id": int(cell_id),
+                "centroid": cell["centroid"],
+            }
+    return None
+
+
 def delete_all_sensor_readings():
     ensure_schema()
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM sensor_data")
             return cur.rowcount
+
+
+def list_sensor_readings(limit=100):
+    ensure_schema()
+    with get_conn() as conn:
+        with dict_cursor(conn) as cur:
+            cur.execute(
+                """
+                SELECT id, timestamp, x, y, heading, moisture, N, P, K, pH, uv,
+                       crop_pred_wheat, crop_pred_corn, crop_pred_soybean,
+                       latitude, longitude
+                FROM sensor_data
+                WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+                ORDER BY timestamp DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            return [sensor_row_to_payload(row) for row in cur.fetchall()]
 
 
 def get_drip_lines_feature_collection(layout_id):
@@ -369,6 +485,7 @@ def latest_sensors_for_cells(cells):
                 """,
                 values,
                 template="(%s, %s)",
+                page_size=len(values),
             )
             readings = {}
             for row in cur.fetchall():
@@ -381,6 +498,28 @@ def latest_sensors_for_cells(cells):
 
 def latest_readings_for_layout(layout_id, limit=20):
     ensure_schema()
+    with get_conn() as conn:
+        with dict_cursor(conn) as cur:
+            cur.execute(
+                """
+                SELECT s.id, s.timestamp, s.x, s.y, s.heading, s.moisture,
+                       s.N, s.P, s.K, s.pH, s.uv, s.latitude, s.longitude,
+                       s.crop_pred_wheat, s.crop_pred_corn, s.crop_pred_soybean
+                FROM sensor_data s
+                JOIN layouts l ON l.id = %s
+                WHERE s.geom IS NOT NULL AND ST_Within(s.geom, l.polygon)
+                ORDER BY s.timestamp DESC
+                LIMIT %s
+                """,
+                (layout_id, limit),
+            )
+            return [sensor_row_to_payload(row) for row in cur.fetchall()]
+
+
+def readings_within_layout(layout_id, limit=100):
+    """Recent readings whose point falls inside the layout polygon (for map markers)."""
+    ensure_schema()
+    limit = max(1, min(int(limit), 300))
     with get_conn() as conn:
         with dict_cursor(conn) as cur:
             cur.execute(

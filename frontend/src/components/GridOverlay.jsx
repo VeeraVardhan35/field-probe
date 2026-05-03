@@ -3,8 +3,23 @@ import L from 'leaflet';
 import { API_BASE } from '../hooks/useApi.js';
 import { moistureColor } from '../utils/colors.js';
 
-export default function GridOverlay({ map, grid }) {
+function parseCellPolygon(cell) {
+  const raw = cell.polygon;
+  if (raw == null) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export default function GridOverlay({ map, grid, selectedCellId, selectionEnabled, onSelectCell }) {
   const layerRef = useRef(null);
+  const selectedOutlineRef = useRef(null);
 
   useEffect(() => {
     if (!map) return;
@@ -12,37 +27,99 @@ export default function GridOverlay({ map, grid }) {
       layerRef.current.remove();
       layerRef.current = null;
     }
+    if (selectedOutlineRef.current) {
+      selectedOutlineRef.current.remove();
+      selectedOutlineRef.current = null;
+    }
     if (!grid?.cells?.length) return;
 
+    const selectedCell = grid.cells.find((cell) => Number(selectedCellId) === Number(cell.id));
     const layers = grid.cells.map((cell) => {
-      const geometry = typeof cell.polygon === 'string' ? JSON.parse(cell.polygon) : cell.polygon;
-      return L.geoJSON(geometry, {
+      const geometry = parseCellPolygon(cell);
+      if (!geometry) return null;
+      const isSelected = Number(selectedCellId) === Number(cell.id);
+      const layer = L.geoJSON(geometry, {
         pane: 'gridPane',
+        interactive: true,
         style: {
           color: '#0d1b2a',
           weight: 1,
-          fillColor: moistureColor(cell.moisture),
-          fillOpacity: 0.5,
+          fillColor: isSelected ? '#7c5f00' : moistureColor(cell.moisture),
+          fillOpacity: isSelected ? 0.42 : 0.5,
+          opacity: 0.82,
+          cursor: selectionEnabled ? 'crosshair' : 'pointer',
         },
-      }).bindPopup(createPopupContent(cell));
-    });
+        onEachFeature: (_feature, featureLayer) => {
+          const selectCell = (event) => {
+            if (!selectionEnabled) return;
+            L.DomEvent.stop(event);
+            onSelectCell?.(cell.id);
+          };
+
+          featureLayer.on({
+            click: selectCell,
+            dblclick: selectCell,
+          });
+        },
+      });
+      if (!selectionEnabled) {
+        layer.bindPopup(createPopupContent(cell, isSelected));
+      }
+      return layer;
+    }).filter(Boolean);
 
     layerRef.current = L.layerGroup(layers).addTo(map);
+    if (selectedCell) {
+      const selectedGeometry = parseCellPolygon(selectedCell);
+      if (selectedGeometry) {
+        const halo = L.geoJSON(selectedGeometry, {
+          pane: 'selectedCellPane',
+          interactive: false,
+          style: selectedCellOutlineStyle('#020811', 9),
+        });
+        const border = L.geoJSON(selectedGeometry, {
+          pane: 'selectedCellPane',
+          interactive: false,
+          style: selectedCellOutlineStyle('#fde047', 4),
+        });
+        selectedOutlineRef.current = L.layerGroup([halo, border]).addTo(map);
+      }
+    }
     const refresh = () => {
       if (layerRef.current) {
         layerRef.current.eachLayer((layer) => layer.redraw?.());
       }
+      selectedOutlineRef.current?.eachLayer?.((layer) => layer.redraw?.());
     };
     map.on('zoomend moveend', refresh);
     return () => {
       map.off('zoomend moveend', refresh);
+      if (selectedOutlineRef.current) {
+        selectedOutlineRef.current.remove();
+        selectedOutlineRef.current = null;
+      }
+      if (layerRef.current) {
+        layerRef.current.remove();
+        layerRef.current = null;
+      }
     };
-  }, [grid, map]);
+  }, [grid, map, onSelectCell, selectedCellId, selectionEnabled]);
 
   return null;
 }
 
-function createPopupContent(cell) {
+function selectedCellOutlineStyle(color, weight) {
+  return {
+    color,
+    weight,
+    fill: false,
+    opacity: 1,
+    lineCap: 'round',
+    lineJoin: 'round',
+  };
+}
+
+function createPopupContent(cell, isSelected) {
   const container = document.createElement('div');
   container.className = 'cell-popup';
   const [lat, lng] = cell.centroid || [];
@@ -50,6 +127,7 @@ function createPopupContent(cell) {
   if (!reading) {
     container.innerHTML = `
       <strong>Cell ${cell.id}</strong>
+      <div>${isSelected ? 'Remembered as Raspberry Pi target' : 'Use Select cell, then click this cell to remember it'}</div>
       <div>Latitude: ${coordinate(lat)}</div>
       <div>Longitude: ${coordinate(lng)}</div>
       <div>Moisture: no reading</div>

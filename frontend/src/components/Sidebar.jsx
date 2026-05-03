@@ -16,6 +16,8 @@ export default function Sidebar({
   clearError,
 }) {
   const moisture = averages?.moisture == null ? null : Math.round(averages.moisture);
+  const cropList = Array.isArray(recommendations?.crops) ? recommendations.crops : [];
+  const fertiliserList = Array.isArray(recommendations?.fertilisers) ? recommendations.fertilisers : [];
   return (
     <aside className="z-[500] flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain border-r border-field-cyan/20 bg-[#07172a]/94 p-3 shadow-glow">
       <header className="panel-card mb-3 flex shrink-0 items-center gap-3 p-3">
@@ -97,10 +99,10 @@ export default function Sidebar({
             {recommendations?.reading_count ? `${recommendations.reading_count} reads` : 'Overall'}
           </span>
         </div>
-        {recommendations?.crops?.length || recommendations?.fertilisers?.length ? (
+        {cropList.length || fertiliserList.length ? (
           <div className="space-y-4">
-            <RankedList title="Top Crops" items={recommendations.crops} />
-            <RankedList title="Top Fertilizers" items={recommendations.fertilisers} icon={<FlaskConical size={14} />} />
+            <RankedList title="Top Crops" items={cropList} />
+            <RankedList title="Top Fertilizers" items={fertiliserList} icon={<FlaskConical size={14} />} />
           </div>
         ) : (
           <p className="rounded border border-white/10 bg-field-panel2 px-3 py-4 text-sm text-field-muted">
@@ -129,6 +131,7 @@ export default function Sidebar({
 }
 
 function RankedList({ title, items = [], icon = null }) {
+  const list = Array.isArray(items) ? items : [];
   return (
     <div>
       <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-field-muted">
@@ -136,7 +139,7 @@ function RankedList({ title, items = [], icon = null }) {
         <span>{title}</span>
       </div>
       <div className="space-y-2">
-        {items.slice(0, 3).map((item, index) => (
+        {list.slice(0, 3).map((item, index) => (
           <div key={`${title}-${item.name}`} className="rounded border border-field-cyan/15 bg-[#081c32]/80 p-2">
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="min-w-0 truncate text-sm font-semibold text-field-text">

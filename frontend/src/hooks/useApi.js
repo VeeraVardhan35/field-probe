@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+const rawBase = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+export const API_BASE = String(rawBase).replace(/\/$/, '');
 
 export function useApi(path, options = {}) {
   const { immediate = true } = options;

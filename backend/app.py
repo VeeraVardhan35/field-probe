@@ -1,8 +1,11 @@
-from flask import Flask, jsonify, request
+import json
+import queue
+from flask import Flask, Response, jsonify, request, stream_with_context
 from flask_cors import CORS
 from werkzeug.exceptions import HTTPException
 
 from config import Config
+from utils.reading_events import publish_reading_stored, subscribe, unsubscribe
 from utils.db import (
     delete_all_sensor_readings,
     delete_layout,
@@ -15,8 +18,12 @@ from utils.db import (
     latest_readings_for_layout,
     latest_sensor_for_cell,
     latest_sensors_for_cells,
+    list_sensor_readings,
     list_layouts,
+    readings_within_layout,
     replace_drip_lines,
+    get_selected_cell,
+    set_selected_cell,
 )
 from utils.spatial import (
     compute_drip_lines_geojson,
@@ -46,7 +53,12 @@ def create_app():
                 "origins": Config.cors_origins(),
                 "methods": ["GET", "OPTIONS"],
                 "allow_headers": ["Content-Type", "Authorization"],
-            }
+            },
+            r"/api/events": {
+                "origins": Config.cors_origins(),
+                "methods": ["GET", "OPTIONS"],
+                "allow_headers": ["Content-Type", "Authorization"],
+            },
         },
     )
 
@@ -77,6 +89,16 @@ def create_app():
         try:
             payload = request.get_json(force=True)
             inserted = insert_sensor_reading(payload)
+            target = inserted.get("target_cell") or {}
+            reading_body = {k: v for k, v in inserted.items() if k != "target_cell"}
+            publish_reading_stored(
+                {
+                    "type": "reading",
+                    "layout_id": target.get("layout_id"),
+                    "cell_id": target.get("cell_id"),
+                    "reading": reading_body,
+                }
+            )
             return jsonify({"status": "stored", "reading": inserted}), 201
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -93,6 +115,46 @@ def create_app():
     def clear_sensor_readings():
         deleted_count = delete_all_sensor_readings()
         return jsonify({"status": "deleted", "deleted": deleted_count})
+
+    @app.get("/api/readings")
+    def readings():
+        try:
+            limit = int(request.args.get("limit", 100))
+        except ValueError:
+            return jsonify({"error": "limit must be a number"}), 400
+        limit = max(1, min(limit, 500))
+        return jsonify(list_sensor_readings(limit))
+
+    @app.get("/api/events")
+    def reading_events_stream():
+        @stream_with_context
+        def event_stream():
+            q = subscribe()
+            try:
+                yield f"data: {json.dumps({'type': 'connected'})}\n\n"
+                while True:
+                    try:
+                        msg = q.get(timeout=25)
+                        yield f"data: {msg}\n\n"
+                    except queue.Empty:
+                        yield ": keepalive\n\n"
+            finally:
+                unsubscribe(q)
+
+        return Response(
+            event_stream(),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.get("/api/selected_cell")
+    def selected_cell():
+        selected = get_selected_cell()
+        return jsonify(selected or {"layout_id": None, "cell_id": None})
 
     @app.get("/recommend")
     def smart_recommendation():
@@ -161,6 +223,16 @@ def create_app():
             return jsonify({"error": "layout not found"}), 404
         return jsonify(latest_readings_for_layout(layout_id))
 
+    @app.get("/api/layouts/<int:layout_id>/map_readings")
+    def layout_map_readings(layout_id):
+        if not get_layout(layout_id):
+            return jsonify({"error": "layout not found"}), 404
+        try:
+            limit = int(request.args.get("limit", 100))
+        except ValueError:
+            return jsonify({"error": "limit must be a number"}), 400
+        return jsonify(readings_within_layout(layout_id, limit))
+
     @app.get("/api/layouts/<int:layout_id>/recommendations")
     def layout_recommendations(layout_id):
         if not get_layout(layout_id):
@@ -211,6 +283,23 @@ def create_app():
                 "cells": response_cells,
             }
         )
+
+    @app.get("/api/layouts/<int:layout_id>/selected_cell")
+    def layout_selected_cell(layout_id):
+        selected = get_selected_cell()
+        if not selected or selected["layout_id"] != layout_id:
+            return jsonify({"layout_id": layout_id, "cell_id": None})
+        return jsonify(selected)
+
+    @app.post("/api/layouts/<int:layout_id>/selected_cell")
+    def select_layout_cell(layout_id):
+        try:
+            payload = request.get_json(force=True)
+            cell_id = int(payload.get("cell_id"))
+            selected = set_selected_cell(layout_id, cell_id)
+            return jsonify(selected)
+        except (TypeError, ValueError) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.post("/api/layouts/<int:layout_id>/test_readings")
     def seed_layout_test_readings(layout_id):
