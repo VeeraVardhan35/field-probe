@@ -1,0 +1,146 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at 50% -20%, rgba(0, 212, 255, 0.2), transparent 34%),
+    linear-gradient(135deg, #020811 0%, #061527 42%, #01050b 100%);
+  color: #e0e1dd;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.leaflet-container {
+  background: #0d1b2a;
+  font: inherit;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: rgba(7, 23, 42, 0.96);
+  color: #e0e1dd;
+  border: 1px solid rgba(0, 212, 255, 0.45);
+  box-shadow: 0 0 30px rgba(0, 212, 255, 0.28);
+}
+
+.leaflet-popup-content {
+  line-height: 1.55;
+  margin: 12px 14px;
+}
+
+.leaflet-control-zoom a,
+.leaflet-draw-toolbar a {
+  background-color: rgba(7, 23, 42, 0.95) !important;
+  color: #e0e1dd !important;
+  border-color: rgba(0, 212, 255, 0.28) !important;
+}
+
+@layer components {
+  .app-shell {
+    background:
+      linear-gradient(rgba(0, 212, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 212, 255, 0.04) 1px, transparent 1px),
+      radial-gradient(circle at 18% 12%, rgba(0, 212, 255, 0.22), transparent 24%),
+      radial-gradient(circle at 88% 24%, rgba(57, 255, 20, 0.1), transparent 18%),
+      #020811;
+    background-size: 48px 48px, 48px 48px, auto, auto, auto;
+  }
+
+  .dashboard-frame {
+    @apply rounded border border-field-cyan/25 bg-[#04101f]/95 shadow-[0_0_45px_rgba(0,212,255,0.18),inset_0_0_38px_rgba(0,212,255,0.06)];
+  }
+
+  .dashboard-title {
+    color: #66fbff;
+    text-shadow: 0 0 8px rgba(0, 212, 255, 0.9), 0 0 24px rgba(0, 212, 255, 0.45);
+    background:
+      linear-gradient(90deg, transparent, rgba(0, 212, 255, 0.13), transparent),
+      rgba(4, 16, 31, 0.72);
+    border-bottom: 1px solid rgba(0, 212, 255, 0.38);
+    clip-path: polygon(8% 0, 92% 0, 100% 50%, 92% 100%, 8% 100%, 0 50%);
+  }
+
+  .panel-card {
+    @apply rounded border border-field-cyan/20 shadow-[inset_0_0_22px_rgba(0,212,255,0.05),0_0_18px_rgba(0,212,255,0.08)] backdrop-blur;
+    background: rgba(7, 23, 42, 0.88);
+  }
+
+  .map-frame {
+    border: 1px solid rgba(0, 212, 255, 0.28);
+    box-shadow:
+      inset 0 0 32px rgba(0, 212, 255, 0.09),
+      0 0 24px rgba(0, 212, 255, 0.12);
+  }
+
+  .rail-button {
+    @apply grid h-9 w-9 place-items-center rounded border border-field-cyan/10 bg-transparent text-field-muted transition hover:border-field-cyan/50 hover:bg-field-cyan/10 hover:text-field-cyan;
+  }
+
+  .rail-button-active {
+    @apply border-field-cyan/50 bg-field-cyan/10 text-field-cyan shadow-[0_0_16px_rgba(0,212,255,0.18)];
+  }
+
+  .loading-panel {
+    @apply flex items-center gap-4 rounded border border-field-cyan/40 bg-[#07172a]/95 px-5 py-4 shadow-[0_0_32px_rgba(0,212,255,0.22)] backdrop-blur;
+  }
+
+  .loading-spinner {
+    @apply h-10 w-10 rounded-full border-2 border-field-cyan/20 border-t-field-cyan;
+    animation: spin 0.8s linear infinite;
+    box-shadow: 0 0 18px rgba(0, 212, 255, 0.28);
+  }
+
+  .mini-spinner {
+    @apply h-3.5 w-3.5 rounded-full border border-field-cyan/20 border-t-field-cyan;
+    animation: spin 0.8s linear infinite;
+  }
+
+  .cell-popup {
+    min-width: 240px;
+  }
+
+  .recommendation-button {
+    @apply mt-3 inline-flex w-full items-center justify-center gap-2 rounded border border-field-cyan/45 bg-field-cyan/15 px-3 py-2 text-xs font-semibold text-field-text transition hover:bg-field-cyan/25 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .recommendation-result {
+    @apply mt-2 text-xs font-semibold text-field-green;
+  }
+
+  .recommendation-error {
+    @apply text-red-200;
+  }
+
+  .popup-spinner {
+    @apply h-3 w-3 rounded-full border border-field-cyan/20 border-t-field-cyan;
+    animation: spin 0.8s linear infinite;
+  }
+
+  .primary-button {
+    @apply inline-flex items-center justify-center gap-2 rounded border border-field-cyan/50 bg-field-cyan/15 px-4 py-2 text-sm font-semibold text-field-text shadow-[0_0_16px_rgba(0,212,255,0.12)] transition hover:bg-field-cyan/25 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .icon-button {
+    @apply grid h-10 w-10 place-items-center rounded border border-field-cyan/20 bg-[#07172a]/90 text-field-text shadow-glow backdrop-blur transition hover:border-field-cyan/60 hover:text-field-cyan;
+  }
+
+  .field-label {
+    @apply block text-xs font-medium uppercase tracking-[0.08em] text-field-muted;
+  }
+
+  .field-input {
+    @apply mt-2 w-full rounded border border-field-cyan/20 bg-[#081c32] px-3 py-2 text-sm normal-case tracking-normal text-field-text outline-none transition placeholder:text-field-muted focus:border-field-cyan/70;
+  }
+
+  .section-title {
+    @apply text-xs font-semibold uppercase tracking-[0.08em] text-field-muted;
+  }
+}

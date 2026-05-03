@@ -1,0 +1,10 @@
+Flask
+flask-cors
+gunicorn
+psycopg2-binary
+Shapely
+numpy
+python-dotenv
+pandas
+joblib
+scikit-learn==1.6.1
